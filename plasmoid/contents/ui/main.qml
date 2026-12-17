@@ -14,7 +14,7 @@ PlasmoidItem {
     // KVM routes USB to another computer.
     readonly property int exitNotFound: 3
     // Only read the extra values while the popup is open.
-    readonly property string readProps: expanded ? "kvm-switch,input,brightness,volume -usb" : "kvm-switch"
+    readonly property string readProps: expanded ? "kvm-switch,input,volume -usb" : "kvm-switch"
     readonly property string probeCmd: command + " -get " + readProps
     property bool present: false
     property var values: ({})
@@ -279,7 +279,6 @@ PlasmoidItem {
                         text: root.values.input !== undefined ? i18n("Input: %1", root.inputText(root.values.input)) : ""
                     }
                 }
-                PropSlider { host: root; prop: "brightness"; iconName: "video-display-brightness"; toolTip: i18n("Brightness") }
                 PropSlider { host: root; prop: "volume"; iconName: "audio-volume-high"; toolTip: i18n("Volume") }
             }
 
