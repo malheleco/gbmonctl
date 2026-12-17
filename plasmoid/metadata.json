@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Bernd Opitz" }],
+        "Category": "System Information",
+        "Description": "Switch the KVM of a Gigabyte monitor via gbmonctl",
+        "Icon": "video-display",
+        "Id": "de.malheleco.gbmonkvm",
+        "License": "MIT",
+        "Name": "Monitor KVM",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "Hardware"
+}

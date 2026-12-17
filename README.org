@@ -110,3 +110,10 @@ https://github.com/kelvie/gbmonctl/issues/1
 * TO-DO
 - Get the rest of the commands
 - Make more user friendly
+
+* KDE Plasma tray widget
+
+~plasmoid/~ contains a Plasma 6 system tray widget to switch the KVM. Build
+gbmonctl to ~~/.local/bin/gbmonctl~ (or set the path in the widget settings),
+then ~kpackagetool6 -t Plasma/Applet -i plasmoid~ (~-u~ to update) and enable
+"Monitor KVM" under System Tray Settings → Entries.
