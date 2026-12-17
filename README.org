@@ -111,9 +111,25 @@ https://github.com/kelvie/gbmonctl/issues/1
 - Get the rest of the commands
 - Make more user friendly
 
+* Reading values
+
+~-get~ reads one or more properties and prints ~name=value~ lines:
+
+#+begin_example
+$ gbmonctl -get kvm-switch,input,brightness
+kvm-switch=0
+input=16
+brightness=100
+#+end_example
+
+The exit code is 3 if the monitor's USB device is not visible (e.g. the KVM
+points to another computer).
+
 * KDE Plasma tray widget
 
-~plasmoid/~ contains a Plasma 6 system tray widget to switch the KVM. Build
-gbmonctl to ~~/.local/bin/gbmonctl~ (or set the path in the widget settings),
-then ~kpackagetool6 -t Plasma/Applet -i plasmoid~ (~-u~ to update) and enable
-"Monitor KVM" under System Tray Settings → Entries.
+~plasmoid/~ contains a Plasma 6 system tray widget that shows which KVM device
+is active, the video input, brightness and volume, and switches the KVM.
+~./install-kde.sh~ builds gbmonctl to ~~/.local/bin/gbmonctl~, installs or
+updates the widget and registers global shortcut actions (without default
+keys). Then restart Plasma, enable "Monitor KVM" under System Tray Settings →
+Entries, and bind keys under System Settings → Shortcuts → Monitor KVM.

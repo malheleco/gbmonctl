@@ -10,19 +10,26 @@ import org.kde.kirigami as Kirigami
 PlasmoidItem {
     id: root
 
-    // The monitor's control endpoint (Realtek HID 0bda:1100) only exists on the
-    // computer the KVM currently routes USB to.
-    readonly property string probeCmd:
-        "grep -qs 'HID_ID=0003:00000BDA:00001100' /sys/class/hidraw/*/device/uevent && echo yes || echo no"
+    // Exit code 3: the monitor's HID device (0bda:1100) is not visible, i.e. the
+    // KVM routes USB to another computer.
+    readonly property int exitNotFound: 3
+    // Only read the extra values while the popup is open.
+    readonly property string readProps: expanded ? "kvm-switch,input,brightness,volume" : "kvm-switch"
+    readonly property string probeCmd: Plasmoid.configuration.command + " -get " + readProps
     property bool present: false
+    property var values: ({})
     property string lastError: ""
     readonly property var labels: [Plasmoid.configuration.label0, Plasmoid.configuration.label1]
+    readonly property int activeKvm: present && values["kvm-switch"] !== undefined ? values["kvm-switch"] : -1
+
+    // MCCS VCP 0x60 values; Gigabyte's own numbering may differ.
+    readonly property var inputNames: ({ 15: "DisplayPort 1", 16: "DisplayPort 2", 17: "HDMI 1", 18: "HDMI 2" })
 
     Plasmoid.icon: "video-display"
     Plasmoid.status: present ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.PassiveStatus
     toolTipMainText: i18n("Monitor KVM")
     toolTipSubText: lastError !== "" ? lastError
-        : present ? i18n("Click to switch the monitor to another computer")
+        : activeKvm >= 0 ? i18n("Connected to %1", labels[activeKvm])
         : i18n("Monitor USB hub is not connected to this computer")
 
     function switchTo(n) {
@@ -31,11 +38,30 @@ PlasmoidItem {
         root.expanded = false
     }
 
+    function inputText(v) {
+        const hex = "0x" + v.toString(16).padStart(2, "0")
+        return inputNames[v] ? i18n("%1 (%2)", inputNames[v], hex) : hex
+    }
+
     P5Support.DataSource {
         engine: "executable"
         connectedSources: [root.probeCmd]
-        interval: 3000
-        onNewData: (source, data) => root.present = data.stdout.trim() === "yes"
+        interval: 5000
+        onNewData: (source, data) => {
+            const code = data["exit code"]
+            root.present = code === 0
+            if (code === 0) {
+                const v = {}
+                for (const line of data.stdout.trim().split("\n")) {
+                    const [k, val] = line.split("=")
+                    v[k] = parseInt(val)
+                }
+                root.values = Object.assign({}, root.values, v)
+                root.lastError = ""
+            } else if (code !== root.exitNotFound) {
+                root.lastError = (data.stderr || data.stdout || "").trim() || i18n("gbmonctl failed")
+            }
+        }
     }
 
     P5Support.DataSource {
@@ -53,25 +79,21 @@ PlasmoidItem {
         PlasmaCore.Action {
             text: root.labels[0]
             icon.name: "computer"
-            enabled: root.present
+            enabled: root.present && root.activeKvm !== 0
             onTriggered: root.switchTo(0)
         },
         PlasmaCore.Action {
             text: root.labels[1]
             icon.name: "computer-laptop"
-            enabled: root.present
+            enabled: root.present && root.activeKvm !== 1
             onTriggered: root.switchTo(1)
         }
     ]
 
     fullRepresentation: PlasmaExtras.Representation {
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 14
-        Layout.minimumHeight: content.implicitHeight + Kirigami.Units.largeSpacing * 2
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 16
+        Layout.preferredHeight: content.implicitHeight + Kirigami.Units.largeSpacing * 2
         collapseMarginsHint: true
-
-        header: PlasmaExtras.PlasmoidHeading {
-            PlasmaExtras.Heading { level: 1; text: i18n("Switch monitor to") }
-        }
 
         contentItem: ColumnLayout {
             id: content
@@ -80,13 +102,64 @@ PlasmoidItem {
             Repeater {
                 model: 2
                 PlasmaComponents3.ItemDelegate {
+                    id: entry
                     required property int index
+                    readonly property bool active: root.activeKvm === index
                     Layout.fillWidth: true
-                    text: root.labels[index]
-                    icon.name: index === 0 ? "computer" : "computer-laptop"
-                    enabled: root.present
+                    enabled: root.present && !active
                     onClicked: root.switchTo(index)
+
+                    contentItem: RowLayout {
+                        spacing: Kirigami.Units.largeSpacing
+                        Kirigami.Icon {
+                            source: entry.index === 0 ? "computer" : "computer-laptop"
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                        }
+                        ColumnLayout {
+                            spacing: 0
+                            Layout.fillWidth: true
+                            PlasmaComponents3.Label {
+                                Layout.fillWidth: true
+                                text: root.labels[entry.index]
+                                elide: Text.ElideRight
+                            }
+                            PlasmaComponents3.Label {
+                                Layout.fillWidth: true
+                                text: entry.active ? i18n("Connected · this computer") : i18n("Click to switch")
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.7
+                                visible: root.present
+                            }
+                        }
+                        Kirigami.Icon {
+                            source: "checkmark"
+                            visible: entry.active
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                        }
+                    }
                 }
+            }
+
+            Kirigami.Separator {
+                Layout.fillWidth: true
+                visible: root.present
+            }
+
+            GridLayout {
+                Layout.margins: Kirigami.Units.smallSpacing
+                visible: root.present && root.values.input !== undefined
+                columns: 2
+                columnSpacing: Kirigami.Units.largeSpacing
+                rowSpacing: Kirigami.Units.smallSpacing
+
+                PlasmaComponents3.Label { text: i18n("Video input:"); opacity: 0.7 }
+                PlasmaComponents3.Label { text: root.values.input !== undefined ? root.inputText(root.values.input) : "" }
+                PlasmaComponents3.Label { text: i18n("Brightness:"); opacity: 0.7 }
+                PlasmaComponents3.Label { text: i18n("%1%", root.values.brightness ?? "") }
+                PlasmaComponents3.Label { text: i18n("Volume:"); opacity: 0.7 }
+                PlasmaComponents3.Label { text: i18n("%1%", root.values.volume ?? "") }
             }
 
             PlasmaComponents3.Label {
@@ -106,6 +179,9 @@ PlasmoidItem {
                 color: Kirigami.Theme.negativeTextColor
                 text: root.lastError
             }
+
+            // Keep everything packed at the top when the popup is taller.
+            Item { Layout.fillHeight: true }
         }
     }
 }

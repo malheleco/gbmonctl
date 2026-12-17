@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"flag"
@@ -8,6 +9,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/sstallion/go-hid"
 )
@@ -50,11 +52,17 @@ func main() {
 			Value: 0x87,
 		},
 		{
-			Name: "volume",
-			Min: 0,
-			Max: 100,
+			Name:  "volume",
+			Min:   0,
+			Max:   100,
 			Value: 0x62,
-
+		},
+		{
+			Name:        "input",
+			Description: "Video input source (MCCS VCP 0x60, e.g. 15 DP-1, 16 DP-2, 17 HDMI-1, 18 HDMI-2)",
+			Min:         0,
+			Max:         0xff,
+			Value:       0x60,
 		},
 		{
 			Name:        "low-blue-light",
@@ -64,11 +72,11 @@ func main() {
 			Value:       0xe00b,
 		},
 		{
-			Name:  "kvm-switch",
+			Name:        "kvm-switch",
 			Description: "Switch KVM to device 0 or 1",
-			Min:   0,
-			Max:   1,
-			Value: 0xe069,
+			Min:         0,
+			Max:         1,
+			Value:       0xe069,
 		},
 		{
 			Name:        "colour-mode",
@@ -170,6 +178,7 @@ func main() {
 	prop := flag.String("prop", "", "Property to set. Available properties: \n"+strings.Join(propHelp, "\n"))
 	propNum := flag.Uint("propNum", 0, "Property number to set instead of -prop")
 	val := flag.Int("val", -1, "Value to set property to")
+	get := flag.String("get", "", "Comma-separated properties to read; prints name=value lines")
 	dryrun := flag.Bool("n", false, "Dry run: test commands and print instead")
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
@@ -181,10 +190,32 @@ func main() {
 		os.Exit(1)
 	}
 
+	if *get != "" {
+		if *prop != "" || *propNum != 0 || *val != -1 {
+			errExit("-get cannot be combined with -prop, -propNum or -val")
+		}
+		var toRead []Property
+		for _, name := range strings.Split(*get, ",") {
+			found, ok := propMap[strings.TrimSpace(name)]
+			if !ok {
+				errExit(fmt.Sprintf("Unknown property: %s", name))
+			}
+			toRead = append(toRead, found)
+		}
+		dev := openDevice()
+		defer dev.Close()
+		for _, p := range toRead {
+			cur, err := readProperty(dev, p.Value)
+			if err != nil {
+				log.Fatalf("reading %s: %v", p.Name, err)
+			}
+			fmt.Printf("%s=%d\n", p.Name, cur)
+		}
+		return
+	}
+
 	if *prop == "" && *propNum == 0 {
-		// TODO: launch a repl or gui with tab completion instead here, or
-		// something like fish_config
-		errExit("-prop or -propNum is required")
+		errExit("-prop, -propNum or -get is required")
 	}
 
 	if *val == -1 {
@@ -210,56 +241,106 @@ func main() {
 		prop16 = uint16(*propNum)
 	}
 
-	// Buf is actually 192 bytes, but we need one for the report id
-	buf := make([]byte, 193)
-
-	buf[0] = 0
-	copy(buf[1:], []byte{0x40, 0xc6})
-	copy(buf[1+6:], []byte{0x20, 0, 0x6e, 0, 0x80})
-
-	var preamble []byte
-	msg := []byte{}
-
-	var err error
-	if prop16 > 0xff {
-		msg, err = binary.Append(msg, binary.BigEndian, prop16)
-	} else {
-		msg, err = binary.Append(msg, binary.BigEndian, byte(prop16))
-	}
-
-	if err != nil {
-		errExit(err.Error())
-	}
-
-	msg, err = binary.Append(msg, binary.BigEndian, uint16(*val))
-
-	// TODO: 0x01 is read, 0x03 is write
-	preamble = []byte{0x51, byte(0x81 + len(msg)), 0x03}
-
-	copy(buf[1+0x40:], append(preamble, msg...))
+	msg := binary.BigEndian.AppendUint16(vcpBytes(prop16), uint16(*val))
+	buf := ddcPacket(writeHeader, ddcWrite, msg)
 
 	if *dryrun {
 		log.Println("Would have sent:\n" + hex.Dump(buf))
 		return
 	}
 
-	err = hid.Init()
-
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	dev, err := hid.OpenFirst(0x0bda, 0x1100)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// TODO: get current value and nicely transition to the expected value like in
-	// TODO: read a value if "v" not specified, I think the value is in the byte
-	// 0xa of the response if we do a read
-	_, err = dev.Write(buf)
-	if err != nil {
+	dev := openDevice()
+	defer dev.Close()
+	if _, err := dev.Write(buf); err != nil {
 		log.Fatal(err)
 	}
 	log.Print("Property set.")
+}
+
+const (
+	vendorID  = 0x0bda
+	productID = 0x1100
+
+	ddcRead  = 0x01
+	ddcWrite = 0x03
+
+	// Exit code when the monitor's HID device is not visible, e.g. because
+	// the KVM routes USB to another computer.
+	exitNotFound = 3
+)
+
+// Bytes 0x00-0x0a of an output report, as captured from OSD Sidekick.
+var (
+	writeHeader = []byte{0x40, 0xc6, 0, 0, 0, 0, 0x20, 0, 0x6e, 0, 0x80}
+	readHeader  = []byte{0x40, 0xc6, 0, 0, 0, 0, 0x24, 0, 0x6e, 0, 0x80}
+	// Asks the bridge to fetch the DDC/CI reply into the next input report.
+	fetchHeader = []byte{0x40, 0xd6, 0x51, 0, 0, 0, 0x24, 0, 0x6e, 0x01, 0x80}
+)
+
+func openDevice() *hid.Device {
+	if err := hid.Init(); err != nil {
+		log.Fatal(err)
+	}
+	found := false
+	hid.Enumerate(vendorID, productID, func(*hid.DeviceInfo) error {
+		found = true
+		return nil
+	})
+	if !found {
+		fmt.Fprintln(os.Stderr, "Monitor not found (USB not connected to this computer?)")
+		os.Exit(exitNotFound)
+	}
+	dev, err := hid.OpenFirst(vendorID, productID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return dev
+}
+
+func vcpBytes(code uint16) []byte {
+	if code > 0xff {
+		return binary.BigEndian.AppendUint16(nil, code)
+	}
+	return []byte{byte(code)}
+}
+
+// ddcPacket builds a 192-byte output report (plus leading report ID 0). A DDC/CI
+// message (0x51, 0x80|length, opcode, data...) goes at offset 0x40 if op != 0.
+func ddcPacket(header []byte, op byte, data []byte) []byte {
+	buf := make([]byte, 193)
+	copy(buf[1:], header)
+	if op != 0 {
+		copy(buf[1+0x40:], append([]byte{0x51, byte(0x81 + len(data)), op}, data...))
+	}
+	return buf
+}
+
+// readProperty sends a DDC/CI "Get VCP Feature" request and returns the
+// current value from the reply (0x6e, 0x88, 0x02, result, vcp..., max, cur).
+func readProperty(dev *hid.Device, code uint16) (uint16, error) {
+	vcp := vcpBytes(code)
+	for _, pkt := range [][]byte{ddcPacket(readHeader, ddcRead, vcp), ddcPacket(fetchHeader, 0, nil)} {
+		if _, err := dev.Write(pkt); err != nil {
+			return 0, err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	buf := make([]byte, 193)
+	n, err := dev.GetInputReport(buf)
+	if err != nil {
+		return 0, err
+	}
+	// buf[0] is the report ID
+	if n < 4 || buf[1] != 0x6e || buf[3] != 0x02 {
+		return 0, fmt.Errorf("unexpected reply: % x", buf[:min(n, 16)])
+	}
+	l := int(buf[2] & 0x7f)
+	payload := buf[3 : 3+l]
+	if 3+l > n || l < 2+len(vcp)+4 || !bytes.Equal(payload[2:2+len(vcp)], vcp) {
+		return 0, fmt.Errorf("unexpected reply: % x", buf[:min(n, 16)])
+	}
+	if payload[1] != 0 {
+		return 0, fmt.Errorf("property 0x%x not supported by monitor", code)
+	}
+	return binary.BigEndian.Uint16(payload[l-2:]), nil
 }
