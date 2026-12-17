@@ -14,10 +14,25 @@ PlasmoidItem {
     // KVM routes USB to another computer.
     readonly property int exitNotFound: 3
     // Only read the extra values while the popup is open.
-    readonly property string readProps: expanded ? "kvm-switch,input,brightness,volume" : "kvm-switch"
+    readonly property string readProps: expanded ? "kvm-switch,input,brightness,volume -usb" : "kvm-switch"
     readonly property string probeCmd: command + " -get " + readProps
     property bool present: false
     property var values: ({})
+    // USB devices on the monitor's hub: [{kind, name, id}], read while expanded
+    property var usbDevices: []
+
+    readonly property var kindInfo: ({
+        audio: [i18n("Audio device"), "audio-card"],
+        keyboard: [i18n("Keyboard"), "input-keyboard"],
+        mouse: [i18n("Mouse"), "input-mouse"],
+        camera: [i18n("Webcam"), "camera-web"],
+        storage: [i18n("Storage"), "drive-removable-media-usb"],
+        wireless: [i18n("Wireless adapter"), "network-wireless"],
+        network: [i18n("Network adapter"), "network-wired"],
+        printer: [i18n("Printer"), "printer"],
+        input: [i18n("Input device"), "input-tablet"],
+        device: [i18n("USB device"), "drive-removable-media"]
+    })
     property string lastError: ""
     readonly property var labels: [Plasmoid.configuration.label0, Plasmoid.configuration.label1]
     readonly property int activeKvm: present && values["kvm-switch"] !== undefined ? values["kvm-switch"] : -1
@@ -88,11 +103,22 @@ PlasmoidItem {
             root.present = code === 0
             if (code === 0) {
                 const v = {}
+                const usb = []
                 for (const line of data.stdout.trim().split("\n")) {
-                    const [k, val] = line.split("=")
-                    v[k] = parseInt(val)
+                    const i = line.indexOf("=")
+                    const k = line.slice(0, i)
+                    const val = line.slice(i + 1)
+                    if (k === "usb") {
+                        const [kind, name, id] = val.split("\t")
+                        usb.push({ kind, name, id })
+                    } else if (k !== "") {
+                        v[k] = parseInt(val)
+                    }
                 }
                 root.values = Object.assign({}, root.values, v)
+                if (source.includes(" -usb")) {
+                    root.usbDevices = usb
+                }
                 root.lastError = ""
             } else if (code !== root.exitNotFound) {
                 root.lastError = (data.stderr || data.stdout || "").trim() || i18n("gbmonctl failed")
@@ -255,6 +281,48 @@ PlasmoidItem {
                 }
                 PropSlider { host: root; prop: "brightness"; iconName: "video-display-brightness"; toolTip: i18n("Brightness") }
                 PropSlider { host: root; prop: "volume"; iconName: "audio-volume-high"; toolTip: i18n("Volume") }
+            }
+
+            Kirigami.Separator {
+                Layout.fillWidth: true
+                visible: root.present && root.usbDevices.length > 0
+            }
+
+            PlasmaExtras.Heading {
+                Layout.leftMargin: Kirigami.Units.smallSpacing
+                level: 5
+                opacity: 0.7
+                visible: root.present && root.usbDevices.length > 0
+                text: i18n("Connected to the monitor")
+            }
+
+            Repeater {
+                model: root.present ? root.usbDevices : []
+                RowLayout {
+                    id: usbRow
+                    required property var modelData
+                    readonly property var info: root.kindInfo[modelData.kind] ?? root.kindInfo.device
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Kirigami.Units.smallSpacing
+                    Layout.rightMargin: Kirigami.Units.smallSpacing
+                    spacing: Kirigami.Units.largeSpacing
+
+                    Kirigami.Icon {
+                        source: usbRow.info[1]
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                        Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                    }
+                    PlasmaComponents3.Label {
+                        Layout.fillWidth: true
+                        text: usbRow.modelData.name
+                        elide: Text.ElideRight
+                    }
+                    PlasmaComponents3.Label {
+                        text: usbRow.info[0]
+                        font: Kirigami.Theme.smallFont
+                        opacity: 0.7
+                    }
+                }
             }
 
             PlasmaComponents3.Label {

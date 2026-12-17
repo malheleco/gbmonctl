@@ -181,6 +181,7 @@ func main() {
 	propNum := flag.Uint("propNum", 0, "Property number to set instead of -prop")
 	val := flag.Int("val", -1, "Value to set property to")
 	get := flag.String("get", "", "Comma-separated properties to read; prints name=value lines")
+	usb := flag.Bool("usb", false, "List USB devices attached to the monitor's hub (Linux); combinable with -get")
 	dryrun := flag.Bool("n", false, "Dry run: test commands and print instead")
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
@@ -190,6 +191,14 @@ func main() {
 		fmt.Printf("ERROR: %s\n\n", str)
 		flag.Usage()
 		os.Exit(1)
+	}
+
+	if *usb && *get == "" {
+		if *prop != "" || *propNum != 0 || *val != -1 {
+			errExit("-usb cannot be combined with -prop, -propNum or -val")
+		}
+		printHubDevices()
+		return
 	}
 
 	if *get != "" {
@@ -212,6 +221,9 @@ func main() {
 				log.Fatalf("reading %s: %v", p.Name, err)
 			}
 			fmt.Printf("%s=%d\n", p.Name, cur)
+		}
+		if *usb {
+			printHubDevices()
 		}
 		return
 	}
