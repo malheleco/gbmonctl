@@ -8,27 +8,15 @@ bin="$HOME/.local/bin/gbmonctl"
 mkdir -p "$(dirname "$bin")"
 go build -o "$bin" .
 
-kpackagetool6 -t Plasma/Applet -u plasmoid 2>/dev/null || kpackagetool6 -t Plasma/Applet -i plasmoid
+# Update in place: kpackagetool6 -u removes the package first, which makes a
+# running Plasma drop the widget from the tray together with its settings.
+pkg="${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids/de.malheleco.gbmonkvm"
+if [ -d "$pkg" ]; then
+    cp -r plasmoid/. "$pkg/"
+else
+    kpackagetool6 -t Plasma/Applet -i plasmoid
+fi
 
-dir="${XDG_DATA_HOME:-$HOME/.local/share}/kglobalaccel"
-mkdir -p "$dir"
-cat > "$dir/de.malheleco.gbmonkvm.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Monitor KVM
-Icon=video-display
-Actions=KvmDevice0;KvmDevice1
-StartupNotify=false
-X-KDE-GlobalShortcutType=Service
-
-[Desktop Action KvmDevice0]
-Name=Switch monitor to KVM device 1
-Exec=$bin -prop kvm-switch -val 0
-
-[Desktop Action KvmDevice1]
-Name=Switch monitor to KVM device 2
-Exec=$bin -prop kvm-switch -val 1
-DESKTOP
-
-echo "Installed. Restart Plasma (systemctl --user restart plasma-plasmashell) to load the widget,"
-echo "and log out and in again if the shortcuts don't show up under System Settings > Shortcuts."
+echo "Installed. Restart Plasma (systemctl --user restart plasma-plasmashell) to load the widget."
+echo "The widget registers its global shortcuts under System Settings > Shortcuts > Monitor KVM"
+echo "(log out and in once if they don't show up)."

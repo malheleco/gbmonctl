@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sstallion/go-hid"
@@ -59,7 +61,7 @@ func main() {
 		},
 		{
 			Name:        "input",
-			Description: "Video input source (MCCS VCP 0x60, e.g. 15 DP-1, 16 DP-2, 17 HDMI-1, 18 HDMI-2)",
+			Description: "Video input source (VCP 0x60). M32Q: 16 is USB-C; probably 15 DP, 17 HDMI-1, 18 HDMI-2",
 			Min:         0,
 			Max:         0xff,
 			Value:       0x60,
@@ -277,7 +279,25 @@ var (
 	fetchHeader = []byte{0x40, 0xd6, 0x51, 0, 0, 0, 0x24, 0, 0x6e, 0x01, 0x80}
 )
 
+// lockDevice serialises access between concurrent gbmonctl processes (tray
+// widget polling, shortcuts, sliders): a read is several HID reports and must
+// not interleave with another command. The lock is released on exit.
+func lockDevice() {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "gbmonctl.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		log.Fatal(err)
+	}
+}
+
 func openDevice() *hid.Device {
+	lockDevice()
 	if err := hid.Init(); err != nil {
 		log.Fatal(err)
 	}

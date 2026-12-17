@@ -15,15 +15,16 @@ PlasmoidItem {
     readonly property int exitNotFound: 3
     // Only read the extra values while the popup is open.
     readonly property string readProps: expanded ? "kvm-switch,input,brightness,volume" : "kvm-switch"
-    readonly property string probeCmd: Plasmoid.configuration.command + " -get " + readProps
+    readonly property string probeCmd: command + " -get " + readProps
     property bool present: false
     property var values: ({})
     property string lastError: ""
     readonly property var labels: [Plasmoid.configuration.label0, Plasmoid.configuration.label1]
     readonly property int activeKvm: present && values["kvm-switch"] !== undefined ? values["kvm-switch"] : -1
 
-    // MCCS VCP 0x60 values; Gigabyte's own numbering may differ.
-    readonly property var inputNames: ({ 15: "DisplayPort 1", 16: "DisplayPort 2", 17: "HDMI 1", 18: "HDMI 2" })
+    // VCP 0x60 values on the M32Q. Only USB-C (16) is confirmed; the others
+    // follow the MCCS numbering.
+    readonly property var inputNames: ({ 15: "DisplayPort", 16: "USB-C", 17: "HDMI 1", 18: "HDMI 2" })
 
     Plasmoid.icon: "video-display"
     Plasmoid.status: present ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.PassiveStatus
@@ -32,16 +33,51 @@ PlasmoidItem {
         : activeKvm >= 0 ? i18n("Connected to %1", labels[activeKvm])
         : i18n("Monitor USB hub is not connected to this computer")
 
-    function switchTo(n) {
+    // The trailing comment makes each command string unique, so the
+    // executable engine runs it even if an identical one is still connected.
+    function run(cmd) {
+        runner.connectSource(cmd + " # " + Date.now())
+    }
+
+    function setProp(prop, val) {
         lastError = ""
-        runner.connectSource(Plasmoid.configuration.command + " -prop kvm-switch -val " + n)
+        run(command + " -prop " + prop + " -val " + val)
+    }
+
+    function switchTo(n) {
+        setProp("kvm-switch", n)
         root.expanded = false
     }
 
     function inputText(v) {
-        const hex = "0x" + v.toString(16).padStart(2, "0")
-        return inputNames[v] ? i18n("%1 (%2)", inputNames[v], hex) : hex
+        return inputNames[v] ?? "0x" + v.toString(16).padStart(2, "0")
     }
+
+    function shellQuote(s) {
+        return "'" + String(s).replace(/'/g, "'\\''") + "'"
+    }
+
+    // Global shortcut actions for kglobalaccel, named after the device labels.
+    // Bindings are keyed by file and action id, so renaming keeps them.
+    function writeShortcuts() {
+        const cmd = command
+        const lines = ["[Desktop Entry]", "Type=Application", "Name=Monitor KVM", "Icon=video-display",
+                       "Actions=KvmDevice0;KvmDevice1", "StartupNotify=false",
+                       "X-KDE-GlobalShortcutType=Service"].map(shellQuote)
+        for (const n of [0, 1]) {
+            lines.push(shellQuote(""), shellQuote("[Desktop Action KvmDevice" + n + "]"),
+                       shellQuote("Name=" + i18n("Switch monitor to %1", labels[n]).replace(/\n/g, " ")),
+                       // double quotes: $HOME etc. in the command expand when the file is written
+                       '"Exec=' + cmd + ' -prop kvm-switch -val ' + n + '"')
+        }
+        run('d="${XDG_DATA_HOME:-$HOME/.local/share}/kglobalaccel" && mkdir -p "$d" && printf "%s\\n" '
+            + lines.join(" ") + ' > "$d/.gbmonkvm.tmp" && mv "$d/.gbmonkvm.tmp" "$d/de.malheleco.gbmonkvm.desktop"')
+    }
+
+    readonly property string command: Plasmoid.configuration.command
+    Component.onCompleted: writeShortcuts()
+    onLabelsChanged: writeShortcuts()
+    onCommandChanged: writeShortcuts()
 
     P5Support.DataSource {
         engine: "executable"
@@ -89,6 +125,58 @@ PlasmoidItem {
             onTriggered: root.switchTo(1)
         }
     ]
+
+    // A 0-100 slider bound to a monitor property. Writes are throttled, and
+    // poll results are ignored briefly after a write so the knob doesn't jump.
+    component PropSlider: RowLayout {
+        id: row
+        required property var host
+        required property string prop
+        required property string iconName
+        property string toolTip
+        property real lastSent: 0
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.largeSpacing
+
+        Kirigami.Icon {
+            source: row.iconName
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            PlasmaComponents3.ToolTip.text: row.toolTip
+            PlasmaComponents3.ToolTip.visible: hover.hovered
+            HoverHandler { id: hover }
+        }
+        PlasmaComponents3.Slider {
+            id: slider
+            Layout.fillWidth: true
+            from: 0
+            to: 100
+            stepSize: 1
+            value: row.host.values[row.prop] ?? 0
+            onMoved: if (!throttle.running) throttle.start()
+        }
+        PlasmaComponents3.Label {
+            text: i18n("%1%", Math.round(slider.value))
+            horizontalAlignment: Text.AlignRight
+            Layout.minimumWidth: Kirigami.Units.gridUnit * 2
+        }
+        Timer {
+            id: throttle
+            interval: 150
+            onTriggered: {
+                row.lastSent = Date.now()
+                row.host.setProp(row.prop, Math.round(slider.value))
+            }
+        }
+        Connections {
+            target: row.host
+            function onValuesChanged() {
+                if (!slider.pressed && !throttle.running && Date.now() - row.lastSent > 2000) {
+                    slider.value = row.host.values[row.prop] ?? 0
+                }
+            }
+        }
+    }
 
     fullRepresentation: PlasmaExtras.Representation {
         Layout.minimumWidth: Kirigami.Units.gridUnit * 16
@@ -147,19 +235,26 @@ PlasmoidItem {
                 visible: root.present
             }
 
-            GridLayout {
+            ColumnLayout {
                 Layout.margins: Kirigami.Units.smallSpacing
+                Layout.fillWidth: true
                 visible: root.present && root.values.input !== undefined
-                columns: 2
-                columnSpacing: Kirigami.Units.largeSpacing
-                rowSpacing: Kirigami.Units.smallSpacing
+                spacing: Kirigami.Units.smallSpacing
 
-                PlasmaComponents3.Label { text: i18n("Video input:"); opacity: 0.7 }
-                PlasmaComponents3.Label { text: root.values.input !== undefined ? root.inputText(root.values.input) : "" }
-                PlasmaComponents3.Label { text: i18n("Brightness:"); opacity: 0.7 }
-                PlasmaComponents3.Label { text: i18n("%1%", root.values.brightness ?? "") }
-                PlasmaComponents3.Label { text: i18n("Volume:"); opacity: 0.7 }
-                PlasmaComponents3.Label { text: i18n("%1%", root.values.volume ?? "") }
+                RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    Kirigami.Icon {
+                        source: "video-display"
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                        Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                    }
+                    PlasmaComponents3.Label {
+                        Layout.fillWidth: true
+                        text: root.values.input !== undefined ? i18n("Input: %1", root.inputText(root.values.input)) : ""
+                    }
+                }
+                PropSlider { host: root; prop: "brightness"; iconName: "video-display-brightness"; toolTip: i18n("Brightness") }
+                PropSlider { host: root; prop: "volume"; iconName: "audio-volume-high"; toolTip: i18n("Volume") }
             }
 
             PlasmaComponents3.Label {

@@ -128,8 +128,9 @@ points to another computer).
 * KDE Plasma tray widget
 
 ~plasmoid/~ contains a Plasma 6 system tray widget that shows which KVM device
-is active, the video input, brightness and volume, and switches the KVM.
-~./install-kde.sh~ builds gbmonctl to ~~/.local/bin/gbmonctl~, installs or
-updates the widget and registers global shortcut actions (without default
-keys). Then restart Plasma, enable "Monitor KVM" under System Tray Settings →
-Entries, and bind keys under System Settings → Shortcuts → Monitor KVM.
+is active and the video input, has brightness and volume sliders, and
+switches the KVM. ~./install-kde.sh~ builds gbmonctl to ~~/.local/bin/gbmonctl~
+and installs or updates the widget in place (so its settings survive). Then
+restart Plasma and enable "Monitor KVM" under System Tray Settings → Entries.
+The widget registers global shortcut actions named after the device names
+(without default keys) under System Settings → Shortcuts → Monitor KVM.
