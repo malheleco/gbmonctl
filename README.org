@@ -146,7 +146,7 @@ combined with ~-get~.
 
 ~plasmoid/~ contains a Plasma 6 system tray widget that shows which KVM device
 is active, the video input and the USB devices on the monitor, has a volume slider, and
-switches the KVM. ~./install-kde.sh~ builds gbmonctl to ~~/.local/bin/gbmonctl~
+switches the KVM. ~./install-kde.sh~ checks the udev rule (offering to install it with sudo), builds gbmonctl to ~~/.local/bin/gbmonctl~
 and installs or updates the widget in place (so its settings survive). Then
 restart Plasma and enable "Monitor KVM" under System Tray Settings → Entries.
 The widget registers global shortcut actions named after the device names
