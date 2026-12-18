@@ -25,6 +25,17 @@ libhidapi-dev libudev-dev~, and on darwin you can use ~brew install hidapi~.
 go install github.com/kelvie/gbmonctl@latest
 #+end_src
 
+On Linux, install the udev rule so the logged-in user can access the monitor
+without root (it grants access via ~uaccess~, no group needed):
+
+#+begin_src sh
+sudo install -m644 70-gigabyte-monitor.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
+#+end_src
+
+The rule must sort before ~73-seat-late.rules~, otherwise ~uaccess~ has no
+effect.
+
 ** Mac specific steps:
 On Mac, you might run into an error like this when running the above command:
 
@@ -135,7 +146,7 @@ combined with ~-get~.
 
 ~plasmoid/~ contains a Plasma 6 system tray widget that shows which KVM device
 is active, the video input and the USB devices on the monitor, has a volume slider, and
-switches the KVM. ~./install-kde.sh~ builds gbmonctl to ~~/.local/bin/gbmonctl~
+switches the KVM. ~./install-kde.sh~ checks the udev rule (offering to install it with sudo), builds gbmonctl to ~~/.local/bin/gbmonctl~
 and installs or updates the widget in place (so its settings survive). Then
 restart Plasma and enable "Monitor KVM" under System Tray Settings → Entries.
 The widget registers global shortcut actions named after the device names
