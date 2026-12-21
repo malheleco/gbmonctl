@@ -358,7 +358,13 @@ func ddcPacket(header []byte, op byte, data []byte) []byte {
 	buf := make([]byte, 193)
 	copy(buf[1:], header)
 	if op != 0 {
-		copy(buf[1+0x40:], append([]byte{0x51, byte(0x81 + len(data)), op}, data...))
+		msg := append([]byte{0x51, byte(0x81 + len(data)), op}, data...)
+		// OSD Sidekick appends the XOR of the message as a checksum.
+		var sum byte
+		for _, b := range msg {
+			sum ^= b
+		}
+		copy(buf[1+0x40:], append(msg, sum))
 	}
 	return buf
 }
