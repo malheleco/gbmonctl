@@ -75,7 +75,7 @@ func main() {
 		},
 		{
 			Name:        "kvm-switch",
-			Description: "Switch KVM to device 0 or 1",
+			Description: "Switch KVM to device 0 (USB-C) or 1 (USB-B). The monitor only knows a toggle, so this reads the current device first",
 			Min:         0,
 			Max:         1,
 			Value:       0xe069,
@@ -259,7 +259,13 @@ func main() {
 		prop16 = uint16(*propNum)
 	}
 
-	msg := binary.BigEndian.AppendUint16(vcpBytes(prop16), uint16(*val))
+	// Writing 1 to the KVM property toggles between the devices, 0 does nothing.
+	kvm := *propNum == 0 && prop16 == kvmSwitch
+	sendVal := uint16(*val)
+	if kvm {
+		sendVal = 1
+	}
+	msg := binary.BigEndian.AppendUint16(vcpBytes(prop16), sendVal)
 	buf := ddcPacket(writeHeader, ddcWrite, msg)
 
 	if *dryrun {
@@ -269,7 +275,18 @@ func main() {
 
 	dev := openDevice()
 	defer dev.Close()
-	if verbose {
+	if kvm {
+		cur, err := readProperty(dev, prop16)
+		if err != nil {
+			log.Fatalf("reading current KVM device: %v", err)
+		}
+		if int(cur) == *val {
+			dbg("KVM already on device %d, nothing to do", cur)
+			log.Printf("KVM already on device %d.", cur)
+			return
+		}
+		dbg("KVM on device %d, toggling to %d", cur, *val)
+	} else if verbose {
 		cur, err := readProperty(dev, prop16)
 		dbg("before write: property 0x%x reads %d (err: %v)", prop16, cur, err)
 	}
@@ -286,6 +303,8 @@ func main() {
 const (
 	vendorID  = 0x0bda
 	productID = 0x1100
+
+	kvmSwitch = 0xe069
 
 	ddcRead  = 0x01
 	ddcWrite = 0x03
