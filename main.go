@@ -183,9 +183,13 @@ func main() {
 	get := flag.String("get", "", "Comma-separated properties to read; prints name=value lines")
 	usb := flag.Bool("usb", false, "List USB devices attached to the monitor's hub (Linux); combinable with -get")
 	dryrun := flag.Bool("n", false, "Dry run: test commands and print instead")
+	flag.BoolVar(&verbose, "v", false, "Verbose: log debug info to stderr and ~/.local/state/gbmonctl/debug.log")
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 	flag.Parse()
+	if verbose {
+		setupDebug()
+	}
 
 	errExit := func(str string) {
 		fmt.Printf("ERROR: %s\n\n", str)
@@ -265,10 +269,18 @@ func main() {
 
 	dev := openDevice()
 	defer dev.Close()
-	if _, err := dev.Write(buf); err != nil {
+	if verbose {
+		cur, err := readProperty(dev, prop16)
+		dbg("before write: property 0x%x reads %d (err: %v)", prop16, cur, err)
+	}
+	dbg("write: %s", packetSummary(buf))
+	n, err := dev.Write(buf)
+	dbg("write returned n=%d err=%v", n, err)
+	if err != nil {
 		log.Fatal(err)
 	}
 	log.Print("Property set.")
+	checkAfterWrite(dev, prop16)
 }
 
 const (
@@ -309,22 +321,26 @@ func lockDevice() {
 }
 
 func openDevice() *hid.Device {
+	t := time.Now()
 	lockDevice()
+	dbg("lock acquired after %v", time.Since(t).Round(time.Millisecond))
 	if err := hid.Init(); err != nil {
 		log.Fatal(err)
 	}
+	logDevices()
 	found := false
 	hid.Enumerate(vendorID, productID, func(*hid.DeviceInfo) error {
 		found = true
 		return nil
 	})
 	if !found {
+		dbg("exit %d: monitor not found", exitNotFound)
 		fmt.Fprintln(os.Stderr, "Monitor not found (USB not connected to this computer?)")
 		os.Exit(exitNotFound)
 	}
 	dev, err := hid.OpenFirst(vendorID, productID)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("opening monitor HID device: %v (missing udev rule / no permission?)", err)
 	}
 	return dev
 }
@@ -352,6 +368,7 @@ func ddcPacket(header []byte, op byte, data []byte) []byte {
 func readProperty(dev *hid.Device, code uint16) (uint16, error) {
 	vcp := vcpBytes(code)
 	for _, pkt := range [][]byte{ddcPacket(readHeader, ddcRead, vcp), ddcPacket(fetchHeader, 0, nil)} {
+		dbg("read 0x%x: write %s", code, packetSummary(pkt))
 		if _, err := dev.Write(pkt); err != nil {
 			return 0, err
 		}
@@ -362,6 +379,7 @@ func readProperty(dev *hid.Device, code uint16) (uint16, error) {
 	if err != nil {
 		return 0, err
 	}
+	dbg("read 0x%x: reply n=%d [% x]", code, n, buf[:min(n, 16)])
 	// buf[0] is the report ID
 	if n < 4 || buf[1] != 0x6e || buf[3] != 0x02 {
 		return 0, fmt.Errorf("unexpected reply: % x", buf[:min(n, 16)])
