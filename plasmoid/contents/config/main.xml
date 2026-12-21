@@ -7,5 +7,6 @@
     <entry name="label0" type="String"><default>KVM device 1</default></entry>
     <entry name="label1" type="String"><default>KVM device 2</default></entry>
     <entry name="command" type="String"><default>$HOME/.local/bin/gbmonctl</default></entry>
+    <entry name="debug" type="Bool"><default>false</default></entry>
   </group>
 </kcfg>

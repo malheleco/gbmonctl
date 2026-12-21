@@ -15,7 +15,7 @@ PlasmoidItem {
     readonly property int exitNotFound: 3
     // Only read the extra values while the popup is open.
     readonly property string readProps: expanded ? "kvm-switch,input,volume -usb" : "kvm-switch"
-    readonly property string probeCmd: command + " -get " + readProps
+    readonly property string probeCmd: cmdBase + " -get " + readProps
     property bool present: false
     property var values: ({})
     // USB devices on the monitor's hub: [{kind, name, id}], read while expanded
@@ -51,15 +51,29 @@ PlasmoidItem {
     // The trailing comment makes each command string unique, so the
     // executable engine runs it even if an identical one is still connected.
     function run(cmd) {
+        debugLog("run: " + cmd)
         runner.connectSource(cmd + " # " + Date.now())
+    }
+
+    // Shows up in the journal: journalctl --user -f | grep gbmonkvm
+    function debugLog(msg) {
+        if (debug) {
+            console.warn("gbmonkvm: " + msg)
+        }
+    }
+
+    function lastLine(text) {
+        return (text || "").trim().split("\n").pop()
     }
 
     function setProp(prop, val) {
         lastError = ""
-        run(command + " -prop " + prop + " -val " + val)
+        run(cmdBase + " -prop " + prop + " -val " + val)
     }
 
     function switchTo(n) {
+        debugLog("switchTo(" + n + "): present=" + present + " activeKvm=" + activeKvm
+                 + " values=" + JSON.stringify(values))
         setProp("kvm-switch", n)
         root.expanded = false
     }
@@ -75,7 +89,7 @@ PlasmoidItem {
     // Global shortcut actions for kglobalaccel, named after the device labels.
     // Bindings are keyed by file and action id, so renaming keeps them.
     function writeShortcuts() {
-        const cmd = command
+        const cmd = cmdBase
         const lines = ["[Desktop Entry]", "Type=Application", "Name=Monitor KVM", "Icon=video-display",
                        "Actions=KvmDevice0;KvmDevice1", "StartupNotify=false",
                        "X-KDE-GlobalShortcutType=Service"].map(shellQuote)
@@ -90,9 +104,16 @@ PlasmoidItem {
     }
 
     readonly property string command: Plasmoid.configuration.command
-    Component.onCompleted: writeShortcuts()
+    readonly property bool debug: Plasmoid.configuration.debug
+    readonly property string cmdBase: command + (debug ? " -v" : "")
+    Component.onCompleted: {
+        debugLog("started, command=" + cmdBase)
+        writeShortcuts()
+    }
     onLabelsChanged: writeShortcuts()
-    onCommandChanged: writeShortcuts()
+    onCmdBaseChanged: writeShortcuts()
+    onPresentChanged: debugLog("present=" + present)
+    onActiveKvmChanged: debugLog("activeKvm=" + activeKvm)
 
     P5Support.DataSource {
         engine: "executable"
@@ -100,6 +121,9 @@ PlasmoidItem {
         interval: 5000
         onNewData: (source, data) => {
             const code = data["exit code"]
+            if (code !== 0) {
+                root.debugLog("poll exit " + code + ": " + (data.stderr || "").trim().split("\n").slice(-3).join(" | "))
+            }
             root.present = code === 0
             if (code === 0) {
                 const v = {}
@@ -121,7 +145,7 @@ PlasmoidItem {
                 }
                 root.lastError = ""
             } else if (code !== root.exitNotFound) {
-                root.lastError = (data.stderr || data.stdout || "").trim() || i18n("gbmonctl failed")
+                root.lastError = root.lastLine(data.stderr || data.stdout) || i18n("gbmonctl failed")
             }
         }
     }
@@ -130,8 +154,12 @@ PlasmoidItem {
         id: runner
         engine: "executable"
         onNewData: (source, data) => {
+            root.debugLog("done (exit " + data["exit code"] + "): " + source
+                          + "\n" + (data.stderr || "").trim())
             if (data["exit code"] !== 0) {
-                root.lastError = (data.stderr || data.stdout || "").trim() || i18n("gbmonctl failed")
+                console.warn("gbmonkvm: command failed (exit " + data["exit code"] + "): " + source
+                             + "\n" + (data.stderr || data.stdout || "").trim())
+                root.lastError = root.lastLine(data.stderr || data.stdout) || i18n("gbmonctl failed")
             }
             disconnectSource(source)
         }

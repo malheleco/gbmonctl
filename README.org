@@ -136,6 +136,14 @@ brightness=100
 The exit code is 3 if the monitor's USB device is not visible (e.g. the KVM
 points to another computer).
 
+* Debugging
+
+~-v~ logs every step (HID devices found, packets sent and received, the value
+before and after a write) to stderr and appends it to
+~~/.local/state/gbmonctl/debug.log~. The tray widget's "Debug logging" option
+adds ~-v~ to all its commands and the shortcut actions, and logs its own state
+to the journal (~journalctl --user -f | grep gbmonkvm~).
+
 * USB devices on the monitor's hub
 
 ~-usb~ (Linux) lists the devices attached to the monitor's USB hub, one
